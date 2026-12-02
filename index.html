@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WeeklyWin - the weekly client report that opens with their number</title>
+<meta name="description" content="Paste a week of AI call-handling logs. WeeklyWin writes the client report: calls answered, appointments booked, staff hours saved, revenue recovered and the next problem to solve.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>WeeklyWin</h1>
+  <p class="sub">Clients of an AI receptionist care about one thing: what did it do for me this week? Paste the call log and the client&#x27;s own numbers (average job value, close rate, business hours) and WeeklyWin writes the weekly report that opens with the result, shows when calls were missed, and names the next problem worth solving. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Write the report</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">Outcomes: answered, booked, transferred, voicemail, missed. Money recovered is booked appointments x average job value x close rate, an estimate.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+function parseLog(text) {
+  var lines = String(text || '').split(/\r?\n/).filter(function (l) { return l.trim(); }), rows = [], bad = 0;
+  lines.forEach(function (l, i) {
+    var p = l.split(',').map(function (x) { return x.trim(); });
+    var m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(p[0] || '');
+    var o = (p[1] || '').toLowerCase();
+    if (!m || ['answered', 'booked', 'transferred', 'voicemail', 'missed'].indexOf(o) < 0) { if (i > 0 || m) bad++; return; }
+    rows.push({ day: m[1] + '-' + m[2] + '-' + m[3], hour: +m[4], outcome: o, dur: parseFloat(p[2]) || 0 });
+  });
+  return { rows: rows, bad: bad };
+}
+function hoursOpen(range) { var m = /^(\d{1,2})\D+(\d{1,2})$/.exec(String(range || '09-18')); return m ? [+m[1], +m[2]] : [9, 18]; }
+function report(rows, a) {
+  var open = hoursOpen(a.businessHours), avg = a.avgJobValue || 0, close = a.closeRate == null ? 0.3 : a.closeRate, cur = a.currency || '$';
+  var handled = rows.filter(function (r) { return r.outcome !== 'missed' && r.outcome !== 'voicemail'; });
+  var booked = rows.filter(function (r) { return r.outcome === 'booked'; }).length;
+  var missed = rows.filter(function (r) { return r.outcome === 'missed' || r.outcome === 'voicemail'; });
+  var after = handled.filter(function (r) { return r.hour < open[0] || r.hour >= open[1]; }).length;
+  var secs = handled.reduce(function (s, r) { return s + r.dur; }, 0);
+  var hours = secs / 3600, money = booked * avg * close;
+  var byHour = {}; missed.forEach(function (r) { byHour[r.hour] = (byHour[r.hour] || 0) + 1; });
+  var worst = Object.keys(byHour).sort(function (x, y) { return byHour[y] - byHour[x]; })[0];
+  var lost = missed.length * (booked && handled.length ? booked / handled.length : 0) * avg * close;
+  return { total: rows.length, answered: handled.length, booked: booked, after: after, hours: hours, money: money, missed: missed.length, worstHour: worst == null ? null : +worst, worstCount: worst == null ? 0 : byHour[worst], lost: lost, rate: handled.length ? booked / handled.length : 0, cur: cur };
+}
+function money(n, cur) { return cur + Math.round(n).toLocaleString('en-US'); }
+function text(r) {
+  var l = ['This week your AI answered ' + r.answered + ' calls, booked ' + r.booked + ' appointments, saved ' + r.hours.toFixed(1) + ' staff hours and recovered about ' + money(r.money, r.cur) + '.', ''];
+  l.push(r.after + ' of the answered calls came outside business hours, when nobody would have picked up.');
+  l.push(r.booked && r.answered ? Math.round(r.rate * 100) + '% of answered calls turned into a booking.' : 'No bookings yet from answered calls.');
+  if (r.missed) {
+    l.push('', 'Next problem to solve: ' + r.missed + ' calls were missed or went to voicemail' + (r.worstHour != null ? ', most of them around ' + String(r.worstHour).padStart(2, '0') + ':00 (' + r.worstCount + ').' : '.'));
+    if (r.lost > 0) l.push('At this week\'s booking rate those calls are worth about ' + money(r.lost, r.cur) + '. Answering them would be the next easy win.');
+  } else l.push('', 'No missed calls this week.');
+  return l.join('\n');
+}
+function run(inputs) {
+  var a; try { a = JSON.parse(inputs[1] || '{}'); } catch (e) { return { error: 'Assumptions must be valid JSON: ' + e.message }; }
+  var p = parseLog(inputs[0]); if (!p.rows.length) return { error: 'No valid rows. Use: 2026-12-01 10:15,booked,180' };
+  var r = report(p.rows, a);
+  return { stats: [['calls answered', r.answered], ['appointments booked', r.booked], ['hours saved', r.hours.toFixed(1)], ['recovered (est.)', money(r.money, r.cur)], ['missed calls', r.missed], ['after-hours answered', r.after]], pre: text(r), items: p.bad ? [{ sev: 'low', title: p.bad + ' line(s) skipped' }] : [] };
+}
+var SAMPLE_INPUTS = ['time,outcome,duration_sec\n2026-11-24 08:10,answered,95\n2026-11-24 10:30,booked,210\n2026-11-24 19:45,booked,180\n2026-11-25 07:50,answered,60\n2026-11-25 12:05,missed,0\n2026-11-25 20:10,answered,120\n2026-11-26 13:40,booked,240\n2026-11-26 21:30,voicemail,0\n2026-11-27 12:15,missed,0\n2026-11-27 12:50,missed,0\n2026-11-27 15:00,transferred,300\n2026-11-28 18:30,booked,200', JSON.stringify({ avgJobValue: 350, closeRate: 0.4, businessHours: '09-18', currency: '$' })];
+
+// CORE END
+
+var LABELS = ["Call log (CSV: time, outcome, duration_sec)", "Client assumptions (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
